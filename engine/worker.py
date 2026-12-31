@@ -2,7 +2,9 @@ import os, json, time, hmac, shutil, subprocess, threading, urllib.request, logg
 from pathlib import Path
 from flask import Flask, request, jsonify
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")\nlog = logging.getLogger("madara-mt5-engine")\napp = Flask(__name__)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+log = logging.getLogger("madara-mt5-engine")
+app = Flask(__name__)
 DATA = Path(os.environ.get("MADARA_ENGINE_DATA", "/data"))
 BASE = DATA / "engine"
 RUNTIME = Path(os.environ.get("MADARA_ENGINE_RUNTIME", "/tmp/madara-mt5-runtime"))
@@ -66,10 +68,22 @@ def install_master():
         PROBE = {"status": "installing", "detail": "Installing MT5 in runtime storage; persistent volume is reserved for compact state."}
         url = download_installer()
         env = wine_env(MASTER)
-        PROBE = {"status": "installing", "stage": "wineboot", "detail": "Initializing isolated Wine prefix."}\n        log.info("Initializing Wine prefix at %s", MASTER)\n        boot = subprocess.run(["wineboot", "-u"], env=env, capture_output=True, text=True, timeout=300)
+        PROBE = {"status": "installing", "stage": "wineboot", "detail": "Initializing isolated Wine prefix."}
+        log.info("Initializing Wine prefix at %s", MASTER)
+        boot = subprocess.run(["wineboot", "-u"], env=env, capture_output=True, text=True, timeout=300)
         if boot.returncode:
             raise RuntimeError("Wine initialization failed: " + (boot.stderr or boot.stdout)[-1000:])
-        PROBE = {"status": "installing", "stage": "mt5_setup", "detail": "Running MT5 installer; this can take several minutes."}\n        timeout = int(os.environ.get("MT5_INSTALL_TIMEOUT", "1200"))\n        log.info("Starting MT5 setup with timeout=%s seconds", timeout)\n        try:\n            result = subprocess.run(["wine", str(INSTALL), "/auto", "/path:C:\\MADARA_MT5"], env=env, capture_output=True, text=True, timeout=timeout)\n        except subprocess.TimeoutExpired as exc:\n            log.error("MT5 setup timed out after %s seconds", timeout)\n            raise RuntimeError("MT5 setup timed out; installer did not finish. Check Wine/Xvfb resources and installer output.") from exc\n        log.info("MT5 setup process exited with code %s", result.returncode)\n        if result.returncode != 0:\n            raise RuntimeError("MT5 installer exited with code %s: %s" % (result.returncode, (result.stderr or result.stdout)[-1200:]))
+        PROBE = {"status": "installing", "stage": "mt5_setup", "detail": "Running MT5 installer; this can take several minutes."}
+        timeout = int(os.environ.get("MT5_INSTALL_TIMEOUT", "1200"))
+        log.info("Starting MT5 setup with timeout=%s seconds", timeout)
+        try:
+            result = subprocess.run(["wine", str(INSTALL), "/auto", "/path:C:\\MADARA_MT5"], env=env, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            log.error("MT5 setup timed out after %s seconds", timeout)
+            raise RuntimeError("MT5 setup timed out; installer did not finish. Check Wine/Xvfb resources and installer output.") from exc
+        log.info("MT5 setup process exited with code %s", result.returncode)
+        if result.returncode != 0:
+            raise RuntimeError("MT5 installer exited with code %s: %s" % (result.returncode, (result.stderr or result.stdout)[-1200:]))
         exe = MASTER / "drive_c" / "MADARA_MT5" / "terminal64.exe"
         if not exe.exists():
             found = list(MASTER.glob("drive_c/**/terminal64.exe"))
@@ -77,7 +91,8 @@ def install_master():
                 exe = found[0]
             else:
                 raise RuntimeError("MT5 installer did not produce terminal64.exe: " + (result.stderr or result.stdout)[-1200:])
-        PROBE = {"status": "ready", "detail": "MT5 installed and verified from official installer.", "path": str(exe), "installer": url}\n        log.info("MT5 installation verified: %s", exe)
+        PROBE = {"status": "ready", "detail": "MT5 installed and verified from official installer.", "path": str(exe), "installer": url}
+        log.info("MT5 installation verified: %s", exe)
         (BASE / "probe.json").write_text(json.dumps(PROBE))
 
 def load_state():
@@ -155,7 +170,7 @@ def create_terminal():
         if not exe:
             raise RuntimeError("Installed MT5 executable missing in isolated prefix")
         cfg = root / "terminal.ini"
-        cfg.write_text("[Common]\\nLogin=" + str(data["login"]) + "\\nPassword=" + str(data["password"]) + "\\nServer=" + str(data["server"]) + "\\nKeepPrivate=1\\nNewsEnable=0\\n")
+        cfg.write_text("[Common]\nLogin=" + str(data["login"]) + "\nPassword=" + str(data["password"]) + "\nServer=" + str(data["server"]) + "\nKeepPrivate=1\nNewsEnable=0\n")
         proc = subprocess.Popen(["wine", str(exe), "/portable", "/config:" + str(cfg)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         time.sleep(3)
         if proc.poll() is not None:
@@ -210,5 +225,12 @@ def stop_terminal(tid):
 
 if __name__ == "__main__":
     clean_old_volume_runtime()
-    def background_install():\n        time.sleep(2)\n        try:\n            install_master()\n        except Exception as exc:\n            log.exception("Background MT5 installation failed")\n            PROBE.update({"status": "failed", "detail": str(exc)[:1500]})\n    threading.Thread(target=background_install, daemon=True).start()
+    def background_install():
+        time.sleep(2)
+        try:
+            install_master()
+        except Exception as exc:
+            log.exception("Background MT5 installation failed")
+            PROBE.update({"status": "failed", "detail": str(exc)[:1500]})
+    threading.Thread(target=background_install, daemon=True).start()
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "8080")))
