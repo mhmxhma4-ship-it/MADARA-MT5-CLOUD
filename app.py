@@ -40,6 +40,13 @@ def run_engine_probe():
                 raise RuntimeError("Wine executable was not found in the container.")
             if not shutil.which("Xvfb") or not os.environ.get("DISPLAY"):
                 raise RuntimeError("Xvfb or DISPLAY is unavailable.")
+            display_socket = "/tmp/.X11-unix/X" + os.environ.get("DISPLAY", ":99").lstrip(":").split(".")[0]
+            for _ in range(20):
+                if os.path.exists(display_socket):
+                    break
+                time.sleep(0.5)
+            if not os.path.exists(display_socket):
+                raise RuntimeError("Xvfb display did not become ready.")
             installer = os.path.join(temp_root, "mt5setup.exe")
             urllib.request.urlretrieve(PROBE_URL, installer)
             env = os.environ.copy()
