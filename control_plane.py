@@ -101,7 +101,13 @@ def register_control_plane(app, master_key_ok):
             if data["account_type"] not in ("demo","live"):
                 return jsonify({"error":"account_type must be demo or live"}), 400
             account_id = secrets.token_hex(12)
-            owner = "master" if ident.get("admin") else ident["id"]
+            owner = ident["id"]
+            if ident.get("admin") and data.get("api_key_id"):
+                with db() as c:
+                    active = c.execute("SELECT id FROM api_keys WHERE id=? AND revoked_at IS NULL", (str(data["api_key_id"]),)).fetchone()
+                if not active:
+                    return jsonify({"error":"Selected API key is not active"}), 400
+                owner = str(data["api_key_id"])
             with db() as c:
                 c.execute("""INSERT INTO accounts(id,owner_key_id,label,broker,server,login,account_type,created_at)
                     VALUES(?,?,?,?,?,?,?,?)""",
@@ -111,18 +117,23 @@ def register_control_plane(app, master_key_ok):
                 "server":data["server"],"login":data["login"],"account_type":data["account_type"],
                 "status":"not_connected","terminal_id":None,
                 "note":"Account metadata saved only. MT5 credentials and terminal session are not connected yet."}), 201
-        owner = "master" if ident.get("admin") else ident["id"]
         with db() as c:
-            rows = c.execute("""SELECT id,label,broker,server,login,account_type,status,terminal_id,created_at
-                FROM accounts WHERE owner_key_id=? ORDER BY created_at DESC""",(owner,)).fetchall()
+            if ident.get("admin"):
+                rows = c.execute("""SELECT id,label,broker,server,login,account_type,status,terminal_id,created_at,owner_key_id
+                    FROM accounts ORDER BY created_at DESC""").fetchall()
+            else:
+                rows = c.execute("""SELECT id,label,broker,server,login,account_type,status,terminal_id,created_at
+                    FROM accounts WHERE owner_key_id=? ORDER BY created_at DESC""",(ident["id"],)).fetchall()
         return jsonify({"accounts":[dict(r) for r in rows]})
 
     @app.delete("/v1/accounts/<account_id>")
     def delete_account(account_id):
         ident = request.madara_identity
-        owner = "master" if ident.get("admin") else ident["id"]
         with db() as c:
-            cur = c.execute("DELETE FROM accounts WHERE id=? AND owner_key_id=?",(account_id,owner))
+            if ident.get("admin"):
+                cur = c.execute("DELETE FROM accounts WHERE id=?",(account_id,))
+            else:
+                cur = c.execute("DELETE FROM accounts WHERE id=? AND owner_key_id=?",(account_id,ident["id"]))
         if not cur.rowcount:
             return jsonify({"error":"Account not found"}), 404
         return jsonify({"ok":True,"id":account_id,"deleted":True})
