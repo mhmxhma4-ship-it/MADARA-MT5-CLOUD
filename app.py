@@ -16,6 +16,8 @@ PROBE_URLS = [
 
 def download_mt5_installer(destination):
     errors = []
+    deadline = time.monotonic() + 75
+    max_bytes = 100 * 1024 * 1024
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36",
         "Accept": "application/octet-stream,application/vnd.microsoft.portable-executable,*/*",
@@ -24,12 +26,16 @@ def download_mt5_installer(destination):
     for url in PROBE_URLS:
         try:
             req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=90) as response, open(destination, "wb") as output:
+            with urllib.request.urlopen(req, timeout=20) as response, open(destination, "wb") as output:
                 while True:
-                    chunk = response.read(1024 * 1024)
+                    if time.monotonic() > deadline:
+                        raise TimeoutError("Installer download exceeded the 75-second total limit.")
+                    chunk = response.read(256 * 1024)
                     if not chunk:
                         break
                     output.write(chunk)
+                    if output.tell() > max_bytes:
+                        raise RuntimeError("Installer download exceeded the 100 MB safety limit.")
             if os.path.getsize(destination) < 100_000:
                 raise RuntimeError("Downloaded file is unexpectedly small.")
             return url
@@ -57,13 +63,16 @@ def write_probe(data):
     except Exception:
         pass
 
-def run_engine_probe():
+def run_engine_probe(force=False):
     with PROBE_LOCK:
         existing = read_probe()
-        if existing.get("status") in ("running", "passed"):
+        if existing.get("status") == "passed":
+            return
+        if existing.get("status") == "running" and not force and time.time() - existing.get("started_at", 0) < 180:
             return
         write_probe({"status": "running", "started_at": int(time.time()), "detail": "Downloading the official MetaQuotes installer and testing Wine."})
         temp_root = tempfile.mkdtemp(prefix="madara-mt5-probe-")
+        print("[MT5-PROBE] Started isolated MT5 installation test.", flush=True)
         try:
             wine = shutil.which("wine") or shutil.which("wine64")
             if not wine:
@@ -79,16 +88,20 @@ def run_engine_probe():
                 raise RuntimeError("Xvfb display did not become ready.")
             installer = os.path.join(temp_root, "mt5setup.exe")
             installer_source = download_mt5_installer(installer)
+            print("[MT5-PROBE] Installer downloaded from " + installer_source + ".", flush=True)
             env = os.environ.copy()
             env.update({"WINEPREFIX": os.path.join(temp_root, "wineprefix"), "WINEARCH": "win64", "WINEDEBUG": "-all"})
-            result = subprocess.run([wine, installer, "/auto", "/path:C:\\MADARAProbe"], env=env, capture_output=True, text=True, timeout=360)
+            result = subprocess.run([wine, installer, "/auto", "/path:C:\\MADARAProbe"], env=env, capture_output=True, text=True, timeout=240)
             expected = os.path.join(env["WINEPREFIX"], "drive_c", "MADARAProbe", "terminal64.exe")
             if result.returncode != 0 or not os.path.isfile(expected):
                 tail = (result.stderr or result.stdout or "Installer did not create terminal64.exe")[-1200:]
                 raise RuntimeError("MT5 installer verification failed: " + tail)
             write_probe({"status": "passed", "finished_at": int(time.time()), "detail": "Official MT5 installer downloaded from " + installer_source + ", completed under Wine, and terminal64.exe was verified. Broker login and 24-hour stability are not yet tested."})
+            print("[MT5-PROBE] PASS: terminal64.exe verified.", flush=True)
         except Exception as e:
-            write_probe({"status": "failed", "finished_at": int(time.time()), "detail": str(e)[:1600]})
+            detail = str(e)[:1600]
+            write_probe({"status": "failed", "finished_at": int(time.time()), "detail": detail})
+            print("[MT5-PROBE] FAILED: " + detail, flush=True)
         finally:
             shutil.rmtree(temp_root, ignore_errors=True)
 
@@ -96,9 +109,6 @@ def start_engine_probe():
     state = read_probe()
     if state.get("status") in ("not_started", "failed") or (state.get("status") == "running" and time.time() - state.get("started_at", 0) > 600):
         threading.Thread(target=run_engine_probe, name="mt5-engine-probe", daemon=True).start()
-
-start_engine_probe()
-
 
 HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#080d0b"><title>MADARA MT5 CLOUD</title><style>
 :root{--bg:#080d0b;--line:#203329;--g:#49e58c;--m:#91a69a;--a:#e8b65b;--r:#ff6677}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 70% -10%,#153323,transparent 35%),var(--bg);color:#eaf4ed;font:14px system-ui}.side{position:fixed;inset:0 auto 0 0;width:230px;background:#09110d;border-right:1px solid var(--line);padding:24px 15px}.brand{font-weight:900;letter-spacing:2px}.brand b{color:var(--g)}.sub{font-size:10px;letter-spacing:2px;color:var(--m);margin:7px 0 28px}.navlabel{font-size:10px;color:#60776a;letter-spacing:2px;margin:22px 10px 8px}.nav button{display:block;width:100%;text-align:left;background:none;border:0;color:#a6b8ac;padding:12px;border-radius:8px;margin:3px 0;cursor:pointer}.nav button.active,.nav button:hover{background:#14271b;color:var(--g)}.main{margin-left:230px;padding:28px;max-width:1450px}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:26px}.eyebrow{color:var(--g);font-size:10px;letter-spacing:2px}h1{font-size:25px;margin:7px 0}.status,.pill{font-size:10px;border-radius:20px;padding:7px 10px;background:#14291c;color:var(--g);border:1px solid #28533a}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:13px}.card{background:linear-gradient(145deg,#111d16,#0c1310);border:1px solid var(--line);border-radius:13px;padding:18px;min-width:0}.metric{font-size:25px;font-weight:800;margin:12px 0 4px}.muted{color:var(--m)}.small{font-size:11px}.section{margin-top:20px}.cols{display:grid;grid-template-columns:1.2fr 1fr;gap:14px}.head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}.head h2,.card h2{font-size:15px;margin:0}.page{display:none}.page.active{display:block}.notice{padding:13px;border:1px solid #59451e;background:#211b0d;color:#ddc27c;border-radius:9px;font-size:12px;line-height:1.6}.row{display:flex;justify-content:space-between;gap:12px;padding:13px 0;border-bottom:1px solid var(--line);font-size:12px}.api{padding:13px 0;border-bottom:1px solid var(--line)}.method{color:var(--g);font-weight:bold;margin-right:10px}.code{font:12px ui-monospace,monospace;color:#c1d4c7;overflow-wrap:anywhere}.log{font:12px ui-monospace,monospace;white-space:pre-wrap;line-height:1.8;color:#a6bea9}.btn{background:#153121;color:var(--g);border:1px solid #28533a;padding:9px 13px;border-radius:8px;cursor:pointer}.btn:disabled{opacity:.4}@media(max-width:850px){.side{width:64px;padding:18px 7px}.brand{font-size:0;text-align:center}.brand b{font-size:16px}.sub,.navlabel{display:none}.nav button{font-size:0;text-align:center;padding:14px 2px}.nav button:first-letter{font-size:16px}.main{margin-left:64px;padding:18px 12px}.grid,.cols{grid-template-columns:1fr}.top{align-items:flex-start;gap:8px}.status{font-size:9px}}
@@ -180,4 +190,7 @@ def terminal_lifecycle(terminal_id):
     return jsonify({"error":"MT5 terminal engine is not installed and validated.","code":"MT5_ENGINE_UNAVAILABLE","terminal_id":terminal_id}),503
 
 if __name__=="__main__":
-    app.run(host="0.0.0.0",port=int(os.environ.get("PORT","8080")))
+    if len(os.sys.argv) > 1 and os.sys.argv[1] == "--probe":
+        run_engine_probe(force=os.environ.get("MADARA_FORCE_PROBE") == "1")
+    else:
+        app.run(host="0.0.0.0",port=int(os.environ.get("PORT","8080")))
