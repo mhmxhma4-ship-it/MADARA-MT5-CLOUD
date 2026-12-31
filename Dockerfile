@@ -3,11 +3,13 @@ FROM python:3.12-slim-bookworm
 ENV PYTHONUNBUFFERED=1
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN dpkg --add-architecture i386 && apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     wget \
     curl \
     xvfb \
+    xauth \
+    wine \
     wine64 \
     winbind \
     fonts-liberation \
