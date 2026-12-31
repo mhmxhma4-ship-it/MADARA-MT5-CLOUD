@@ -51,7 +51,7 @@ def read_probe():
     try:
         with open(PROBE_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-        if data.get("status") == "running" and time.time() - data.get("started_at", 0) > 180:
+        if data.get("status") == "running":
             return {"status": "pending", "detail": "MT5 installation probe is not running in the API container. Run it in an isolated engine worker with a separate memory limit."}
         return data
     except Exception:
