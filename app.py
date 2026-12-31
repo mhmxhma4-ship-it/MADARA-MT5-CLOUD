@@ -50,7 +50,10 @@ def download_mt5_installer(destination):
 def read_probe():
     try:
         with open(PROBE_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
+            data = json.load(f)
+        if data.get("status") == "running" and time.time() - data.get("started_at", 0) > 180:
+            return {"status": "pending", "detail": "MT5 installation probe is not running in the API container. Run it in an isolated engine worker with a separate memory limit."}
+        return data
     except Exception:
         return {"status": "not_started", "detail": "MT5 runtime probe has not run yet."}
 
