@@ -162,10 +162,6 @@ def api_key_ok():
         return False
     return hmac.compare_digest(supplied[7:].strip(), expected)
 
-@app.before_request
-def protect_bot_api():
-    if request.path.startswith("/v1/") and not api_key_ok():
-        return jsonify({"error":"Unauthorized","code":"INVALID_API_KEY"}),401
 
 @app.get("/")
 def index():
@@ -207,6 +203,13 @@ def terminals():
 @app.post("/v1/terminals/<terminal_id>/restart")
 def terminal_lifecycle(terminal_id):
     return jsonify({"error":"MT5 terminal engine is not installed and validated.","code":"MT5_ENGINE_UNAVAILABLE","terminal_id":terminal_id}),503
+
+from control_plane import register_control_plane
+register_control_plane(app, api_key_ok)
+
+@app.get("/management")
+def management():
+    return render_template_string(MANAGEMENT_HTML)
 
 if __name__=="__main__":
     if len(os.sys.argv) > 1 and os.sys.argv[1] == "--probe":
