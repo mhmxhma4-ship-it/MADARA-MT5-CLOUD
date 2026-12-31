@@ -171,7 +171,3 @@ def register_control_plane(app, master_key_ok):
             return jsonify({"error":"Account not found"}), 404
         return jsonify({"ok":True,"id":account_id,"deleted":True,"credentials_deleted":True})
 
-    app.register_blueprint(app.blueprints.get("madara_control")) if False else None
-    from flask import Blueprint
-    bp = Blueprint("madara_control", __name__)
-    app.register_blueprint(bp)
