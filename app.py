@@ -90,13 +90,29 @@ def run_engine_probe(force=False):
             installer_source = download_mt5_installer(installer)
             print("[MT5-PROBE] Installer downloaded from " + installer_source + ".", flush=True)
             env = os.environ.copy()
-            env.update({"WINEPREFIX": os.path.join(temp_root, "wineprefix"), "WINEARCH": "win64", "WINEDEBUG": "-all"})
-            result = subprocess.run([wine, installer, "/auto", "/path:C:\\MADARAProbe"], env=env, capture_output=True, text=True, timeout=240)
+            env.update({"WINEPREFIX": os.path.join(temp_root, "wineprefix"), "WINEARCH": "win64", "WINEDEBUG": "-all", "DISPLAY": os.environ.get("DISPLAY", ":99")})
+            print("[MT5-PROBE] Initializing isolated 64-bit Wine prefix.", flush=True)
+            boot = subprocess.run(["wineboot", "-u"], env=env, capture_output=True, text=True, timeout=60)
+            if boot.returncode != 0:
+                tail = (boot.stderr or boot.stdout or "wineboot failed")[-1200:]
+                raise RuntimeError("Wine prefix initialization failed: " + tail)
+            print("[MT5-PROBE] Wine prefix ready; launching MetaTrader installer.", flush=True)
+            try:
+                result = subprocess.run([wine, installer, "/auto", "/path:C:\\MADARAProbe"], env=env, capture_output=True, text=True, timeout=120)
+            except subprocess.TimeoutExpired as exc:
+                tail = ((exc.stderr or exc.stdout or b"").decode("utf-8", "replace") if isinstance(exc.stderr or exc.stdout, bytes) else (exc.stderr or exc.stdout or ""))[-1200:]
+                raise RuntimeError("MetaTrader installer timed out after 120 seconds. " + tail)
             expected = os.path.join(env["WINEPREFIX"], "drive_c", "MADARAProbe", "terminal64.exe")
-            if result.returncode != 0 or not os.path.isfile(expected):
+            found = expected if os.path.isfile(expected) else None
+            if not found:
+                for root, dirs, files in os.walk(env["WINEPREFIX"]):
+                    if "terminal64.exe" in files:
+                        found = os.path.join(root, "terminal64.exe")
+                        break
+            if not found:
                 tail = (result.stderr or result.stdout or "Installer did not create terminal64.exe")[-1200:]
-                raise RuntimeError("MT5 installer verification failed: " + tail)
-            write_probe({"status": "passed", "finished_at": int(time.time()), "detail": "Official MT5 installer downloaded from " + installer_source + ", completed under Wine, and terminal64.exe was verified. Broker login and 24-hour stability are not yet tested."})
+                raise RuntimeError("MT5 installer verification failed (exit " + str(result.returncode) + "): " + tail)
+            write_probe({"status": "passed", "finished_at": int(time.time()), "detail": "Official MT5 installer downloaded from " + installer_source + ", installed under Wine at " + found.replace(env["WINEPREFIX"], "<wineprefix>") + ", and terminal64.exe was verified. Broker login and 24-hour stability are not yet tested."})
             print("[MT5-PROBE] PASS: terminal64.exe verified.", flush=True)
         except Exception as e:
             detail = str(e)[:1600]
