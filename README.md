@@ -1,26 +1,24 @@
 # MADARA MT5 CLOUD
 
-Cloud-hosted MT5 terminal feasibility test.
+API and account control plane for the external MADARA GOLD bot.
 
-## Current milestone
+## Current capabilities
 
-This first deployment is an infrastructure diagnostic only. It does **not** yet create or log in to an MT5 terminal.
+- Public health and infrastructure diagnostics: `GET /health`, `GET /diagnostics`.
+- Admin console: `/management` (authenticate with the existing master API key).
+- Create and revoke per-bot API keys: `POST /v1/keys`, `GET /v1/keys`, `POST /v1/keys/{id}/revoke`.
+- Create, list and delete account metadata: `/v1/accounts`.
+- Per-key account ownership: each bot API key sees only account records created under that key.
+- API keys are stored as SHA-256 hashes; plaintext is returned once at creation.
 
-It checks whether a Railway Linux container can stay online with the required Linux/X11/Wine runtime prerequisites installed. Only after this passes will we add the official MT5 installer and test one demo account.
+## Authentication
 
-## Endpoints
+Send `Authorization: Bearer YOUR_API_KEY` for all `/v1/*` endpoints. The existing `MADARA_API_KEY` environment variable remains the master administrator key. Never commit it to GitHub or expose it in bot source code.
 
-- `GET /health` — service health
-- `GET /diagnostics` — runtime, memory and Wine/Xvfb availability
+## Important current limitations
 
-## Deploy
+This milestone manages API keys and account metadata only. It does not yet connect to MT5, store broker passwords, or create terminal processes. `POST /v1/terminals` remains unavailable until an MT5 runtime is installed and validated.
 
-Deploy this repository to Railway using the included Dockerfile.
+Do not submit real or demo broker passwords yet. A secure encrypted credential store, isolated terminal runtime, process supervision and broker demo login test are still required.
 
-Do not add broker passwords, MT5 logins, API keys, or Supabase secrets until the secure credential flow is implemented.
-
-## Important constraints
-
-- Railway is still cloud compute; this avoids managing a personal Windows VPS, not the need for compute.
-- Railway Free resource limits may be insufficient for Wine + MT5. A successful health check does not prove MT5 can run reliably.
-- First target: one demo terminal, then a 24-hour stability test.
+Railway free usage does not guarantee an always-on MT5 terminal or 24/7 execution. No paid service should be added without explicit approval.
