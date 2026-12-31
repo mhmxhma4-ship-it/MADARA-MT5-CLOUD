@@ -1,42 +1,65 @@
-import os
-import shutil
-import subprocess
-from flask import Flask, jsonify
-
-app = Flask(__name__)
-
-def command_version(command):
-    executable = shutil.which(command)
-    if not executable:
-        return {"available": False, "path": None, "version": None}
-    try:
-        result = subprocess.run([executable, "--version"], capture_output=True, text=True, timeout=5, check=False)
-        output = (result.stdout or result.stderr).strip().splitlines()
-        return {"available": True, "path": executable, "version": output[0] if output else "version unavailable"}
-    except Exception as exc:
-        return {"available": True, "path": executable, "error": str(exc)}
-
+import os, sqlite3, time, platform, shutil, subprocess
+from flask import Flask, jsonify, request, render_template_string
+app=Flask(__name__)
+DB=os.environ.get("MADARA_DB_PATH","/data/madara.db")
+os.makedirs(os.path.dirname(DB) or ".",exist_ok=True)
+def conn():
+ c=sqlite3.connect(DB); c.row_factory=sqlite3.Row
+ c.execute("""CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY AUTOINCREMENT,label TEXT NOT NULL,broker TEXT NOT NULL,login TEXT NOT NULL,server TEXT NOT NULL,mode TEXT NOT NULL,status TEXT NOT NULL,created_at INTEGER NOT NULL)"""); c.commit(); return c
+HTML="""<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><meta name=theme-color content=#080d0b><title>MADARA MT5 CLOUD</title><style>
+:root{--bg:#080d0b;--p:#101a14;--line:#203329;--g:#49e58c;--m:#91a69a;--a:#e8b65b;--r:#ff6677}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 70% -10%,#153323,transparent 35%),var(--bg);color:#eaf4ed;font:14px system-ui}button,input,select{font:inherit}.side{position:fixed;inset:0 auto 0 0;width:230px;background:#09110d;border-right:1px solid var(--line);padding:24px 15px}.brand{font-weight:900;letter-spacing:2px}.brand b{color:var(--g)}.sub{font-size:10px;letter-spacing:2px;color:var(--m);margin:7px 0 28px}.navlabel{font-size:10px;color:#60776a;letter-spacing:2px;margin:22px 10px 8px}.nav button{display:block;width:100%;text-align:left;background:none;border:0;color:#a6b8ac;padding:12px;border-radius:8px;margin:3px 0}.nav button.active,.nav button:hover{background:#14271b;color:var(--g)}.main{margin-left:230px;padding:28px;max-width:1500px}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:26px}.eyebrow{color:var(--g);font-size:10px;letter-spacing:2px}h1{font-size:25px;margin:7px 0}.status,.pill{font-size:10px;border-radius:20px;padding:7px 10px;background:#14291c;color:var(--g);border:1px solid #28533a}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:13px}.card{background:linear-gradient(145deg,#111d16,#0c1310);border:1px solid var(--line);border-radius:13px;padding:18px;min-width:0}.metric{font-size:26px;font-weight:800;margin:12px 0 4px}.muted{color:var(--m)}.small{font-size:11px}.section{margin-top:20px}.cols{display:grid;grid-template-columns:1.2fr 1fr;gap:14px}.head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}.head h2,.card h2{font-size:15px;margin:0}.btn{background:#153121;color:var(--g);border:1px solid #28533a;padding:10px 14px;border-radius:8px}.btn.secondary{background:#101a14;color:#ccd8cf;border-color:var(--line)}.btn:disabled{opacity:.35}.page{display:none}.page.active{display:block}.notice{padding:13px;border:1px solid #59451e;background:#211b0d;color:#ddc27c;border-radius:9px;font-size:12px;line-height:1.6}.notice.ok{border-color:#245638;background:#102017;color:#a8e8bd}.row{display:flex;justify-content:space-between;gap:12px;padding:13px 0;border-bottom:1px solid var(--line);font-size:12px}.tablewrap{overflow:auto}.table{width:100%;border-collapse:collapse;min-width:580px}.table th,.table td{text-align:left;padding:13px 9px;border-bottom:1px solid var(--line);font-size:12px}.table th{color:#80968a}.empty{text-align:center;padding:30px;color:var(--m)}.form{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px}.field label{display:block;font-size:11px;color:var(--m);margin-bottom:7px}.field input,.field select{width:100%;background:#080f0b;color:#eaf4ed;border:1px solid #294033;border-radius:8px;padding:12px}.full{grid-column:1/-1}.code{font:12px ui-monospace,monospace}.method{color:var(--g);font-weight:bold;margin-right:10px}.log{font:12px ui-monospace,monospace;white-space:pre-wrap;line-height:1.8;color:#a6bea9}@media(max-width:850px){.side{width:64px;padding:18px 7px}.brand{font-size:0;text-align:center}.brand b{font-size:16px}.sub,.navlabel{display:none}.nav button{font-size:0;text-align:center;padding:14px 2px}.nav button:first-letter{font-size:16px}.main{margin-left:64px;padding:18px 12px}.grid{grid-template-columns:1fr 1fr}.cols{grid-template-columns:1fr}.form{grid-template-columns:1fr}.full{grid-column:auto}.top{align-items:flex-start;gap:8px}.status{font-size:9px}}
+</style></head><body><aside class=side><div class=brand>MADARA <b>MT5</b></div><div class=sub>CLOUD CONTROL CENTER</div><nav class=nav><div class=navlabel>WORKSPACE</div><button class=active data-page=overview>◈ &nbsp; Overview</button><button data-page=accounts>▣ &nbsp; MT5 Accounts</button><button data-page=terminals>⌘ &nbsp; Terminal Manager</button><div class=navlabel>TRADING</div><button data-page=orders>⇄ &nbsp; Trading Control</button><button data-page=history>▤ &nbsp; Activity & Logs</button><div class=navlabel>SYSTEM</div><button data-page=api>⌁ &nbsp; API Reference</button><button data-page=settings>⚙ &nbsp; Settings</button></nav></aside><main class=main><header class=top><div><div class=eyebrow>CLOUD INFRASTRUCTURE / <span id=crumb>OVERVIEW</span></div><h1 id=title>Overview</h1></div><div class=status>● API ONLINE · MT5 OFFLINE</div></header>
+<section class='page active' id=overview><div class=grid><div class=card><div class='muted small'>ACCOUNT PROFILES</div><div class=metric id=count>0</div><div class='muted small'>Saved broker profiles</div></div><div class=card><div class='muted small'>ACTIVE TERMINALS</div><div class=metric>0</div><div class='muted small'>Engine not installed</div></div><div class=card><div class='muted small'>OPEN POSITIONS</div><div class=metric>—</div><div class='muted small'>Awaiting MT5 connection</div></div><div class=card><div class='muted small'>API STATUS</div><div class='metric' style=color:var(--g)>ONLINE</div><div class='muted small'>Railway responding</div></div></div><div class='section cols'><div class=card><div class=head><h2>System health</h2><button class='btn secondary' onclick=load()>Refresh</button></div><div class=row><span class=muted>REST API</span><span style=color:var(--g)>Operational</span></div><div class=row><span class=muted>Database</span><span style=color:var(--g)>Operational</span></div><div class=row><span class=muted>Wine runtime</span><span id=wine class=muted>Checking</span></div><div class=row><span class=muted>MT5 terminal</span><span style=color:var(--r)>Not installed</span></div></div><div class=card><h2>Next milestone</h2><p class=muted>Validate one demo MT5 terminal in the cloud before enabling account connections and live trading.</p><div class=notice>Trading actions stay locked until a real terminal session is connected and verified.</div></div></div><div class='section card'><div class=head><h2>Recent profiles</h2><button class=btn onclick="page('accounts')">Manage accounts</button></div><div id=recent class=empty>No profiles added yet.</div></div></section>
+<section class=page id=accounts><div class=head><h2>Broker account profiles</h2><button class=btn onclick="document.getElementById('formbox').scrollIntoView()">+ Add profile</button></div><div class='card tablewrap'><table class=table><thead><tr><th>LABEL</th><th>BROKER</th><th>LOGIN</th><th>SERVER</th><th>MODE</th><th>STATUS</th></tr></thead><tbody id=rows><tr><td colspan=6 class=empty>No profiles yet</td></tr></tbody></table></div><div class='section card' id=formbox><div class=head><h2>Add MT5 profile</h2><span class=pill>METADATA ONLY</span></div><div class=notice>This stores label, broker, login ID and server only. It does NOT connect to MT5 and does NOT store your password. Credential vault and terminal engine are still under development.</div><form class=form id=add><div class=field><label>PROFILE LABEL</label><input name=label placeholder='My Demo Account' required></div><div class=field><label>BROKER</label><input name=broker placeholder='Broker name' required></div><div class=field><label>MT5 LOGIN ID</label><input name=login placeholder='Account number' required></div><div class=field><label>MT5 SERVER</label><input name=server placeholder='Broker-Server' required></div><div class='field full'><label>ACCOUNT TYPE</label><select name=mode><option value=demo>Demo</option><option value=live>Live</option></select></div><div class=full><button class=btn>Save profile</button></div></form></div></section>
+<section class=page id=terminals><div class=notice>The terminal manager layout is ready. Start, stop, restart and reconnect will activate only after MT5 runtime is installed and proven stable.</div><div class='section grid'><div class=card><div class=muted>TERMINAL INSTANCES</div><div class=metric>0</div><span class=pill>ENGINE NOT READY</span></div><div class=card><div class=muted>RECONNECT QUEUE</div><div class=metric>0</div></div><div class=card><div class=muted>UPTIME</div><div class=metric>—</div></div><div class=card><div class=muted>BROKER SUPPORT</div><div class=metric>Multi</div></div></div><div class='section card'><h2>Terminal actions</h2><p class=muted>Controls are locked because no verified MT5 process is running.</p><button class=btn disabled>Start</button> <button class='btn secondary' disabled>Restart</button> <button class='btn secondary' disabled>Reconnect</button> <button class='btn secondary' disabled>Stop</button></div></section>
+<section class=page id=orders><div class=notice>Safety lock enabled. No order can be sent until terminal runtime, authenticated session, symbol mapping and account permissions are verified.</div><div class='section card'><h2>Trading control</h2><div class=form><div class=field><label>ACCOUNT</label><select disabled><option>No connected accounts</option></select></div><div class=field><label>SYMBOL</label><input value=XAUUSD disabled></div><div class=field><label>VOLUME</label><input value=0.01 disabled></div><div class=field><label>ORDER TYPE</label><select disabled><option>Market execution</option></select></div><div class=field><label>STOP LOSS</label><input placeholder='Price' disabled></div><div class=field><label>TAKE PROFIT</label><input placeholder='Price' disabled></div></div><p><button class=btn disabled>BUY</button> <button class=btn disabled>SELL</button> <button class='btn secondary' disabled>Modify</button> <button class='btn secondary' disabled>Close</button></p></div><div class='section grid'><div class=card><h2>Auto Trading</h2><p class=muted>Per-account execution, risk limits and signal rules.</p><span class=pill>Locked</span></div><div class=card><h2>Auto Close</h2><p class=muted>Profit target and stop-condition close rules.</p><span class=pill>Locked</span></div><div class=card><h2>Risk Guard</h2><p class=muted>Max lot, daily loss, spread and margin checks.</p><span class=pill>Planned</span></div></div></section>
+<section class='page card' id=history><div class=head><h2>System activity</h2><button class='btn secondary' onclick=diagnostics()>Refresh</button></div><div class=log id=logs>[SYSTEM] Dashboard initialized<br>[SAFETY] Trading controls locked</div></section>
+<section class='page card' id=api><h2>REST API reference</h2><p class=muted>Live endpoints are marked. Trading actions are not enabled.</p><div class=row><span><b class=method>GET</b><span class=code>/health</span></span><span class=pill>LIVE</span></div><div class=row><span><b class=method>GET</b><span class=code>/diagnostics</span></span><span class=pill>LIVE</span></div><div class=row><span><b class=method>GET</b><span class=code>/api/accounts</span></span><span class=pill>LIVE</span></div><div class=row><span><b class=method>POST</b><span class=code>/api/accounts</span></span><span class=pill>LIVE</span></div><div class=row><span><b class=method>GET</b><span class=code>/api/terminals</span></span><span class=pill>LOCKED</span></div><div class=row><span><b class=method>POST</b><span class=code>/api/terminals/connect</span></span><span class=pill>NOT READY</span></div><div class=row><span><b class=method>POST</b><span class=code>/api/trade</span></span><span class=pill>NOT READY</span></div><div class=row><span><b class=method>POST</b><span class=code>/api/positions/close</span></span><span class=pill>NOT READY</span></div></section>
+<section class='page card' id=settings><h2>Infrastructure settings</h2><div class=row><span class=muted>Hosting</span><span>Railway · persistent volume</span></div><div class=row><span class=muted>Database</span><span>SQLite · /data/madara.db</span></div><div class=row><span class=muted>Terminal runtime</span><span style=color:var(--r)>Pending validation</span></div><div class=row><span class=muted>Credential vault</span><span style=color:var(--a)>Not configured</span></div><div class=row><span class=muted>Trading safety</span><span style=color:var(--g)>Locked by default</span></div></section>
+</main><script>
+const names={overview:'Overview',accounts:'MT5 Accounts',terminals:'Terminal Manager',orders:'Trading Control',history:'Activity & Logs',api:'API Reference',settings:'Settings'};
+function page(id){document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id===id));document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===id));document.getElementById('title').textContent=names[id];document.getElementById('crumb').textContent=id.toUpperCase();history.replaceState(null,'','#'+id)}
+document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>page(b.dataset.page));
+async function req(u,o){let r=await fetch(u,o),j=await r.json();if(!r.ok)throw Error(j.error||'Request failed');return j}
+function safe(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+async function accounts(){let d=await req('/api/accounts');document.getElementById('count').textContent=d.count;let rows=document.getElementById('rows'),recent=document.getElementById('recent');if(!d.count){rows.innerHTML='<tr><td colspan=6 class=empty>No profiles yet</td></tr>';recent.textContent='No profiles added yet';return}rows.innerHTML=d.accounts.map(a=>'<tr><td>'+safe(a.label)+'</td><td>'+safe(a.broker)+'</td><td>'+safe(a.login)+'</td><td>'+safe(a.server)+'</td><td>'+safe(a.mode.toUpperCase())+'</td><td><span class=pill>'+safe(a.status)+'</span></td></tr>').join('');recent.innerHTML=d.accounts.slice(0,4).map(a=>'<div class=row><b>'+safe(a.label)+'</b><span class=muted>'+safe(a.broker)+' · '+safe(a.login)+'</span></div>').join('')}
+async function diagnostics(){let d=await req('/diagnostics');document.getElementById('wine').textContent=d.wine.available?'Detected':'Not detected';document.getElementById('logs').textContent='[SYSTEM] API online\n[PLATFORM] '+d.platform+' / '+d.architecture+'\n[WINE] '+(d.wine.available?d.wine.version:'not detected')+'\n[XVFB] '+(d.xvfb.available?'available':'not available')+'\n[MT5] '+d.terminal.engine+'\n[SAFETY] Trading locked';}
+async function load(){try{await accounts();await diagnostics()}catch(e){console.error(e)}}
+document.getElementById('add').onsubmit=async e=>{e.preventDefault();let data=Object.fromEntries(new FormData(e.target).entries());try{await req('/api/accounts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});e.target.reset();await accounts();alert('Profile saved. MT5 is not connected yet.')}catch(err){alert(err.message)}};
+if(location.hash&&names[location.hash.slice(1)])page(location.hash.slice(1));load();
+</script></body></html>"""
+def runtime():
+ return {"ready":False,"engine":"not_installed","message":"MT5 terminal engine is not installed or validated."}
 @app.get("/")
-def index():
-    return jsonify({"service": "MADARA MT5 CLOUD", "stage": "runtime-diagnostic", "mt5_terminal_ready": False, "message": "Infrastructure diagnostic only. MT5 terminal installation is not enabled yet."})
-
+def index(): return render_template_string(HTML)
 @app.get("/health")
-def health():
-    return jsonify({"status": "ok", "service": "madara-mt5-cloud"})
-
+def health(): return jsonify({"status":"ok","service":"madara-mt5-cloud","dashboard":"online"})
 @app.get("/diagnostics")
 def diagnostics():
-    try:
-        with open("/proc/meminfo", "r", encoding="utf-8") as file:
-            memory = {}
-            for line in file:
-                if line.startswith(("MemTotal:", "MemAvailable:")):
-                    key, value = line.split(":", 1)
-                    memory[key] = value.strip()
-    except Exception:
-        memory = {}
-    return jsonify({"service": "MADARA MT5 CLOUD", "stage": "runtime-diagnostic", "mt5_terminal_ready": False, "platform": os.uname().sysname, "architecture": os.uname().machine, "memory": memory, "wine": command_version("wine"), "xvfb": {"available": shutil.which("Xvfb") is not None, "path": shutil.which("Xvfb")}, "display": os.environ.get("DISPLAY"), "warning": "Wine availability does not prove that MT5 can run or remain stable. A separate demo-terminal test is required."})
-
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", "8080"))
-    app.run(host="0.0.0.0", port=port)
+ mem={}
+ try:
+  for line in open("/proc/meminfo"):
+   if line.startswith(("MemTotal:","MemAvailable:")):
+    k,v=line.split(":",1);mem[k]=v.strip()
+ except Exception: pass
+ wine=shutil.which("wine") or shutil.which("wine64")
+ try: ver=subprocess.run([wine,"--version"],capture_output=True,text=True,timeout=5).stdout.strip() if wine else None
+ except Exception as e: ver=str(e)
+ return jsonify({"service":"MADARA MT5 CLOUD","stage":"dashboard-foundation","platform":platform.system(),"architecture":platform.machine(),"memory":mem,"wine":{"available":bool(wine),"path":wine,"version":ver},"xvfb":{"available":bool(shutil.which("Xvfb")),"path":shutil.which("Xvfb")},"terminal":runtime(),"database":{"path":DB,"persistent_path":DB.startswith("/data")}})
+@app.get("/api/accounts")
+def get_accounts():
+ c=conn(); a=[dict(x) for x in c.execute("SELECT id,label,broker,login,server,mode,status,created_at FROM accounts ORDER BY id DESC")];c.close();return jsonify({"accounts":a,"count":len(a)})
+@app.post("/api/accounts")
+def post_account():
+ d=request.get_json(silent=True) or {}; f={k:str(d.get(k,"")).strip() for k in ("label","broker","login","server","mode")}
+ if not all(f[k] for k in ("label","broker","login","server")): return jsonify({"error":"label, broker, login and server are required"}),400
+ if f["mode"] not in ("demo","live"): return jsonify({"error":"mode must be demo or live"}),400
+ c=conn();cur=c.execute("INSERT INTO accounts(label,broker,login,server,mode,status,created_at) VALUES(?,?,?,?,?,'profile_saved',?)",(f["label"][:80],f["broker"][:100],f["login"][:40],f["server"][:120],f["mode"],int(time.time())));c.commit();r=dict(c.execute("SELECT id,label,broker,login,server,mode,status,created_at FROM accounts WHERE id=?",(cur.lastrowid,)).fetchone());c.close()
+ return jsonify({"account":r,"message":"Profile saved. Password not stored; MT5 not connected."}),201
+@app.get("/api/terminals")
+def terminals(): return jsonify({"ready":False,"terminals":[],"engine":"not_installed"})
+@app.post("/api/terminals/connect")
+@app.post("/api/trade")
+@app.post("/api/positions/close")
+def locked(): return jsonify({"error":"MT5 engine unavailable. No action was executed.","code":"MT5_ENGINE_UNAVAILABLE"}),503
+if __name__=="__main__": app.run(host="0.0.0.0",port=int(os.environ.get("PORT","8080")))
