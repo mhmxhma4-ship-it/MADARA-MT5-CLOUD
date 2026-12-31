@@ -51,7 +51,7 @@ def run_engine_probe():
             urllib.request.urlretrieve(PROBE_URL, installer)
             env = os.environ.copy()
             env.update({"WINEPREFIX": os.path.join(temp_root, "wineprefix"), "WINEARCH": "win64", "WINEDEBUG": "-all"})
-            result = subprocess.run([wine, installer, "/auto", "/path:C:\\\\MADARAProbe"], env=env, capture_output=True, text=True, timeout=360)
+            result = subprocess.run([wine, installer, "/auto", "/path:C:\\MADARAProbe"], env=env, capture_output=True, text=True, timeout=360)
             expected = os.path.join(env["WINEPREFIX"], "drive_c", "MADARAProbe", "terminal64.exe")
             if result.returncode != 0 or not os.path.isfile(expected):
                 tail = (result.stderr or result.stdout or "Installer did not create terminal64.exe")[-1200:]
@@ -64,7 +64,7 @@ def run_engine_probe():
 
 def start_engine_probe():
     state = read_probe()
-    if state.get("status") in ("not_started", "failed"):
+    if state.get("status") in ("not_started", "failed") or (state.get("status") == "running" and time.time() - state.get("started_at", 0) > 600):
         threading.Thread(target=run_engine_probe, name="mt5-engine-probe", daemon=True).start()
 
 start_engine_probe()
