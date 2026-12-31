@@ -9,7 +9,37 @@ app = Flask(__name__)
 # the temporary files. No broker credentials are requested or stored.
 PROBE_FILE = "/data/mt5_engine_probe.json" if os.path.isdir("/data") and os.access("/data", os.W_OK) else "/tmp/mt5_engine_probe.json"
 PROBE_LOCK = threading.Lock()
-PROBE_URL = "https://download.terminal.free/cdn/web/metaquotes.ltd/mt5/mt5setup.exe"
+PROBE_URLS = [
+    "https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe",
+    "https://download.terminal.free/cdn/web/metaquotes.ltd/mt5/mt5setup.exe",
+]
+
+def download_mt5_installer(destination):
+    errors = []
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36",
+        "Accept": "application/octet-stream,application/vnd.microsoft.portable-executable,*/*",
+        "Referer": "https://www.metatrader5.com/",
+    }
+    for url in PROBE_URLS:
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=90) as response, open(destination, "wb") as output:
+                while True:
+                    chunk = response.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    output.write(chunk)
+            if os.path.getsize(destination) < 100_000:
+                raise RuntimeError("Downloaded file is unexpectedly small.")
+            return url
+        except Exception as exc:
+            errors.append(url + " -> " + str(exc))
+            try:
+                os.remove(destination)
+            except OSError:
+                pass
+    raise RuntimeError("All official MetaQuotes installer URLs failed: " + " | ".join(errors))
 
 def read_probe():
     try:
@@ -48,7 +78,7 @@ def run_engine_probe():
             if not os.path.exists(display_socket):
                 raise RuntimeError("Xvfb display did not become ready.")
             installer = os.path.join(temp_root, "mt5setup.exe")
-            urllib.request.urlretrieve(PROBE_URL, installer)
+            installer_source = download_mt5_installer(installer)
             env = os.environ.copy()
             env.update({"WINEPREFIX": os.path.join(temp_root, "wineprefix"), "WINEARCH": "win64", "WINEDEBUG": "-all"})
             result = subprocess.run([wine, installer, "/auto", "/path:C:\\MADARAProbe"], env=env, capture_output=True, text=True, timeout=360)
@@ -56,7 +86,7 @@ def run_engine_probe():
             if result.returncode != 0 or not os.path.isfile(expected):
                 tail = (result.stderr or result.stdout or "Installer did not create terminal64.exe")[-1200:]
                 raise RuntimeError("MT5 installer verification failed: " + tail)
-            write_probe({"status": "passed", "finished_at": int(time.time()), "detail": "Official MT5 installer completed under Wine and terminal64.exe was verified. Broker login and 24-hour stability are not yet tested."})
+            write_probe({"status": "passed", "finished_at": int(time.time()), "detail": "Official MT5 installer downloaded from " + installer_source + ", completed under Wine, and terminal64.exe was verified. Broker login and 24-hour stability are not yet tested."})
         except Exception as e:
             write_probe({"status": "failed", "finished_at": int(time.time()), "detail": str(e)[:1600]})
         finally:
